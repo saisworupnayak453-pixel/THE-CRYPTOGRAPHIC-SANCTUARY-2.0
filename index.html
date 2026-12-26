@@ -1,0 +1,261 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sanctuary | End-to-End Encrypted Chat</title>
+<link href="https://fonts.googleapis.com/css2?family=Electrolize&display=swap" rel="stylesheet">
+<style>
+:root{--g:#9fe03a}*{box-sizing:border-box}
+body{margin:0;background:#000;color:#e8f5d0;font-family:Electrolize,sans-serif;line-height:1.6}
+main{max-width:1080px;margin:auto;padding:24px}
+h1,h2{color:var(--g);text-align:center;text-transform:uppercase;text-shadow:0 0 18px #9fe03a99;font-weight:400;line-height:1.1}
+h1{font-size:clamp(34px,7vw,76px);margin:8px 0}h2{font-size:30px;margin-top:56px}
+.c{text-align:center}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px}
+.box{background:#141414;border:1px solid #9fe03a88;border-radius:8px;padding:14px;min-width:0}
+h3{margin:0 0 8px;color:var(--g);font-weight:400}
+.log{height:260px;overflow:auto;background:#000;padding:8px;font-size:13px;overflow-wrap:anywhere}
+input{width:100%;margin-top:8px;padding:10px;background:#000;color:#fff;border:1px solid #9fe03a66;font:inherit}
+button{margin-top:8px;padding:8px 16px;background:var(--g);color:#000;border:0;font:inherit;cursor:pointer}
+pre{max-height:420px;overflow:auto;background:#0b0b0b;padding:12px;font-size:12px}
+summary{cursor:pointer;color:var(--g);padding:8px 0}
+.print{width:130px;height:170px;margin:24px auto;border-radius:50%;background:repeating-radial-gradient(ellipse at 50% 60%,var(--g) 0 2px,#000 3px 8px);position:relative;box-shadow:0 0 40px #9fe03a55}
+.print:after{content:"";position:absolute;left:-40px;right:-40px;height:3px;background:var(--g);box-shadow:0 0 14px var(--g);animation:s 3s ease-in-out infinite alternate}
+@keyframes s{from{top:10%}to{top:90%}}
+</style></head><body><main>
+<p class="c">THE CRYPTOGRAPHIC SANCTUARY</p>
+<h1>Inviolability<br>starts with you</h1>
+<p class="c">A protected refuge for confidential discourse, pursuing impregnability through RSA-2048 and AES-256-GCM.</p>
+<div class="print"></div>
+<h2>The Triumvirate</h2>
+<p class="c" id="code">Forging the cryptographic covenant…</p>
+<div class="grid">
+<div class="box"><h3>Person A</h3><div class="log" id="A"></div><input id="iA" placeholder="Compose a confidence, press Enter"></div>
+<div class="box"><h3>Server: the uninitiated intermediary</h3><div class="log" id="S"></div><button id="t">Sabotage: OFF</button></div>
+<div class="box"><h3>Person B</h3><div class="log" id="B"></div><input id="iB" placeholder="Compose a confidence, press Enter"></div>
+</div>
+<p class="c"><small>Candour: this is a single-page demonstration. The encryption is genuine; the server is simulated in your browser, so nothing traverses a network.</small></p>
+<h2>Fortifications</h2>
+<div class="grid">
+<div class="box"><h3>Impregnability</h3>AES-256-GCM renders intercepted discourse unintelligible to an eavesdropper without the key.</div>
+<div class="box"><h3>Inviolability</h3>Authentication tags expose surreptitious alteration, and the adulterated message is repudiated.</div>
+<div class="box"><h3>Verification</h3>Concordant safety codes help unmask an interloper impersonating your correspondent.</div>
+<div class="box"><h3>Vulnerabilities</h3>Invulnerability is an aspiration, not a guarantee: identities are unauthenticated, metadata is observable and replayed messages are not thwarted.</div>
+</div>
+<h2>The Source Codex</h2>
+<details class="box"><summary>server.py</summary><pre>&quot;&quot;&quot;Relay server for two clients. Run with --tamper to damage messages (demo).&quot;&quot;&quot;
+import socket
+import sys
+import threading
+
+from common import send_msg, recv_msg
+
+HOST = &quot;0.0.0.0&quot;
+PORT = 5000
+TAMPER = &quot;--tamper&quot; in sys.argv
+
+clients = []
+lock = threading.Lock()
+
+
+def handle(conn, addr):
+    try:
+        while True:
+            data = recv_msg(conn)
+            if data is None:
+                break
+            print(f&quot;{addr[0]}:{addr[1]} -&gt; {data[:60]!r} ({len(data)} bytes)&quot;)
+            if TAMPER and data.startswith(b&quot;M&quot;):
+                data = data[:-1] + bytes([data[-1] ^ 1])  # flip one bit
+            with lock:
+                for other in clients:
+                    if other is not conn:
+                        send_msg(other, data)
+    except OSError:
+        pass
+    finally:
+        with lock:
+            clients.remove(conn)
+        conn.close()
+        print(f&quot;{addr[0]}:{addr[1]} left&quot;)
+
+
+def main():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.bind((HOST, PORT))
+        server.listen()
+        print(f&quot;Server running on port {PORT}&quot; + (&quot; (TAMPER MODE)&quot; if TAMPER else &quot;&quot;))
+        while True:
+            conn, addr = server.accept()
+            with lock:
+                if len(clients) &gt;= 2:
+                    conn.close()  # chat is full
+                    continue
+                clients.append(conn)
+            print(f&quot;{addr[0]}:{addr[1]} joined&quot;)
+            threading.Thread(target=handle, args=(conn, addr), daemon=True).start()
+
+
+if __name__ == &quot;__main__&quot;:
+    main()
+</pre></details>
+<details class="box"><summary>secure_client.py</summary><pre>&quot;&quot;&quot;End-to-end encrypted chat client (RSA-2048 OAEP + AES-256-GCM).
+
+Packets: H = my public key, K = public key + locked AES key, M = message.
+&quot;&quot;&quot;
+import hashlib
+import os
+import socket
+import sys
+import threading
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from common import send_msg, recv_msg
+
+PORT = 5000
+OAEP = padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),
+                    algorithm=hashes.SHA256(), label=None)
+
+private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+my_public = private_key.public_key().public_bytes(
+    serialization.Encoding.DER,
+    serialization.PublicFormat.SubjectPublicKeyInfo)
+session = None  # AES object, set after the key exchange
+
+
+def start_session(key, peer_public):
+    global session
+    session = AESGCM(key)
+    first, second = sorted([my_public, peer_public])
+    code = hashlib.sha256(first + second + key).hexdigest()[:16]
+    print(&quot;Secure channel ready. Safety code:&quot;,
+          &quot; &quot;.join(code[i:i + 4] for i in range(0, 16, 4)))
+    print(&quot;Compare this code with your friend before chatting.&quot;)
+
+
+def handle_packet(sock, data):
+    kind, body = data[:1], data[1:]
+    if kind == b&quot;H&quot;:  # someone joined: make an AES key and lock it for them
+        peer = serialization.load_der_public_key(body)
+        key = AESGCM.generate_key(bit_length=256)
+        locked = peer.encrypt(key, OAEP)
+        size = len(my_public).to_bytes(2, &quot;big&quot;)
+        send_msg(sock, b&quot;K&quot; + size + my_public + locked)
+        start_session(key, body)
+    elif kind == b&quot;K&quot;:  # unlock the AES key with my private key
+        size = int.from_bytes(body[:2], &quot;big&quot;)
+        peer_public = body[2:2 + size]
+        key = private_key.decrypt(body[2 + size:], OAEP)
+        start_session(key, peer_public)
+    elif kind == b&quot;M&quot; and session:
+        nonce, secret = body[:12], body[12:]
+        try:
+            print(session.decrypt(nonce, secret, None).decode(&quot;utf-8&quot;))
+        except InvalidTag:
+            print(&quot;WARNING: a message was changed on the way. Rejected.&quot;)
+
+
+def receive(sock):
+    try:
+        while True:
+            data = recv_msg(sock)
+            if data is None:
+                break
+            try:
+                handle_packet(sock, data)
+            except ValueError:
+                print(&quot;WARNING: bad key data received.&quot;)
+    except OSError:
+        pass
+    print(&quot;Disconnected. Press Enter to exit.&quot;)
+
+
+def main():
+    host = sys.argv[1] if len(sys.argv) &gt; 1 else &quot;127.0.0.1&quot;
+    name = input(&quot;Your name: &quot;).strip() or &quot;User&quot;
+    with socket.create_connection((host, PORT)) as sock:
+        send_msg(sock, b&quot;H&quot; + my_public)
+        threading.Thread(target=receive, args=(sock,), daemon=True).start()
+        print(&quot;Waiting for the other person. /quit to leave.&quot;)
+        try:
+            while True:
+                text = input()
+                if text == &quot;/quit&quot;:
+                    break
+                if not text:
+                    continue
+                if session is None:
+                    print(&quot;Not secure yet, message not sent.&quot;)
+                    continue
+                nonce = os.urandom(12)  # new for every message
+                secret = session.encrypt(nonce, f&quot;{name}: {text}&quot;.encode(), None)
+                send_msg(sock, b&quot;M&quot; + nonce + secret)
+        except (OSError, EOFError, KeyboardInterrupt):
+            pass
+
+
+if __name__ == &quot;__main__&quot;:
+    main()
+</pre></details>
+<details class="box"><summary>common.py</summary><pre>&quot;&quot;&quot;Shared helpers: every message is sent as 4 bytes of length + the data.&quot;&quot;&quot;
+import struct
+
+MAX_SIZE = 64 * 1024  # refuse anything bigger than 64 KB
+
+
+def send_msg(sock, data):
+    sock.sendall(struct.pack(&quot;!I&quot;, len(data)) + data)
+
+
+def recv_exact(sock, n):
+    buffer = b&quot;&quot;
+    while len(buffer) &lt; n:
+        chunk = sock.recv(n - len(buffer))
+        if not chunk:
+            return None  # connection closed
+        buffer += chunk
+    return buffer
+
+
+def recv_msg(sock):
+    header = recv_exact(sock, 4)
+    if header is None:
+        return None
+    size = struct.unpack(&quot;!I&quot;, header)[0]
+    if size &gt; MAX_SIZE:
+        return None
+    return recv_exact(sock, size)
+</pre></details>
+
+</main>
+<script>
+const $=id=>document.getElementById(id),enc=new TextEncoder,dec=new TextDecoder;
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+function log(id,t){const p=document.createElement('div');p.textContent=t;$(id).append(p);$(id).scrollTop=1e9}
+let keyA,keyB,tamper=false;
+(async()=>{
+ const c=crypto.subtle;
+ const rsa=await c.generateKey({name:'RSA-OAEP',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},false,['encrypt','decrypt']);
+ const pub=await c.exportKey('spki',rsa.publicKey);
+ log('S','B → A  public key: '+hex(pub).slice(0,64)+'…');
+ const raw=crypto.getRandomValues(new Uint8Array(32));
+ const locked=await c.encrypt({name:'RSA-OAEP'},rsa.publicKey,raw);
+ log('S','A → B  locked AES key: '+hex(locked).slice(0,64)+'…');
+ const imp=k=>c.importKey('raw',k,'AES-GCM',false,['encrypt','decrypt']);
+ keyA=await imp(raw);keyB=await imp(await c.decrypt({name:'RSA-OAEP'},rsa.privateKey,locked));
+ const h=await c.digest('SHA-256',new Uint8Array([...new Uint8Array(pub),...raw]));
+ const code=hex(h).slice(0,16).match(/.{4}/g).join(' ');
+ $('code').textContent='Safety code for A and B: '+code;
+ log('A','Secure channel established.');log('B','Secure channel established.');
+})().catch(()=>$('code').textContent='This browser refused cryptography. Open the page over HTTPS.');
+async function send(from,to,text){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const data=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},from==='A'?keyA:keyB,enc.encode(text)));
+ log(from,'You: '+text);log('S',from+' → '+to+': '+hex(data));
+ if(tamper)data[data.length-1]^=1;
+ try{log(to,from+': '+dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv},to==='A'?keyA:keyB,data)))}
+ catch{log(to,'WARNING: message was altered. Rejected.')}
+}
+for(const [f,o] of [['A','B'],['B','A']])$('i'+f).onkeydown=e=>{const v=e.target.value.trim();if(e.key==='Enter'&&v&&keyB){e.target.value='';send(f,o,v)}};
+$('t').onclick=e=>{tamper=!tamper;e.target.textContent='Sabotage: '+(tamper?'ON':'OFF')};
+</script></body></html>
